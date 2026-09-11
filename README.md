@@ -1,44 +1,68 @@
 # agent-hub
 
-Personal cross-harness agent orchestration layer. An MCP stdio server that lets the **master** coding agent you're talking to (Claude Code, Codex, or OpenCode — e.g. inside a [Conductor](https://conductor.build) workspace) spawn and converse with **child** agents on any harness: `claude`, `codex` (GPT-5.6), `opencode` (Kimi K3, anything on models.dev), or `pi`.
+Personal cross-harness agent orchestration layer. An MCP stdio server that lets the **master** coding agent you're talking to (Claude Code, Codex, or OpenCode — e.g. inside a [Conductor](https://conductor.build) workspace) spawn and converse with **child** agents on other models.
 
-Children run fully autonomously (yolo — no permission prompts), edit files in your workspace (or an isolated git worktree), and are persistent conversations you can keep steering. Nesting is hard-capped at one level: children never see hub tools.
+Children run fully autonomously (no permission prompts), edit files in your workspace (or an isolated git worktree), and are persistent conversations you can keep steering. Nesting is hard-capped at one level: children never see hub tools.
 
-See `docs/PRD.md` and `docs/ARCHITECTURE.md` for design details.
+See `docs/PRD.md` and `docs/ARCHITECTURE.md` for the original design; this README reflects v0.2.
 
 ## Setup
 
 ```sh
 npm install && npm run build
 node dist/index.js install   # registers in claude (user scope), codex, opencode global config;
-                             # writes ~/.agent-hub/roles.toml; adds usage nudges to each
-                             # harness's global instructions file
-node dist/index.js doctor    # smoke-tests spawn + resume on all four harnesses
+                             # raises codex/opencode per-call MCP timeouts; adds a short usage
+                             # nudge to each harness's global instructions file
+node dist/index.js doctor    # spawn + follow-up smoke test on every agent type
 ```
 
 `install` registers the absolute path of `dist/index.js`, so keep this checkout around (rebuild + re-run `install` if you move it). Every new harness session — including every Conductor workspace — picks the tools up automatically.
 
+## Agent types
+
+Instead of harness/model knobs, the master picks a **type**:
+
+| type   | runs on                        | good for                                   |
+|--------|--------------------------------|--------------------------------------------|
+| fable  | Claude Code, `fable` alias     | design, tricky debugging, review           |
+| astra  | Codex, `gpt-6-astra`           | heavy implementation, long autonomous runs |
+| sol    | Codex, `gpt-5.6-sol`           | implementation at lower cost               |
+| kimi   | OpenCode, `moonshotai/kimi-k3` | independent review / second opinion        |
+| glm    | OpenCode, `opencode/glm-5.3`   | fast, cheap mechanical work                |
+| muse   | OpenCode, `opencode/muse-spark-1.3` | another model family for cross-checks |
+
+Model ids are built in and verified against the CLIs on this machine. Override or add types in `~/.agent-hub/types.toml` when ids churn:
+
+```toml
+[astra]
+model = "gpt-6.1-astra"
+```
+
 ## Using it (as the master agent)
 
-The master gets these MCP tools: `hub_guide` (usage guide — start here), `list_roles`, `spawn_agent`, `agent_status`, `get_result`, `send_to_agent`, `kill_agent`. Typical flow:
+Tools: `spawn_agent`, `wait_for_agents`, `send_to_agent`, `agent_status`, `get_result`, `agent_log`, `kill_agent`. All usage guidance lives in the tool descriptions; there is no separate guide to read.
 
 ```
-spawn_agent({role: "implementer", prompt: "…full ticket-style brief…"})
-agent_status({agent_id})        # poll while running
-get_result({agent_id})          # final message + transcript path
-send_to_agent({agent_id, message: "now address the review findings: …"})
+spawn_agent({type: "sol", prompt: "…ticket-style brief…", attach: {diff: true}})
+wait_for_agents({agent_ids: [id]})   # blocks; returns final message, files changed, usage
+send_to_agent({agent_id: id, message: "now address these review findings: …"})
 ```
 
-Roles live in `~/.agent-hub/roles.toml` (defaults: `designer` claude/opus, `implementer` codex/gpt-5.6-sol, `implementer-fast` codex/gpt-5.6-luna, `reviewer` opencode/moonshotai/kimi-k3, `sidekick` pi/gpt-5.6-luna). Or bypass roles with explicit `harness` + `model`.
+- **Async delivery.** On Claude Code ≥ 2.1.212 any MCP call still running after 2 minutes is moved to a background task and its result is injected as a task notification when it settles. So `wait_for_agents` (or `wait: true`) is the whole polling story: call it and keep working. The hub sends MCP progress notifications every 30 s while waiting so idle timeouts never trip. For Codex and OpenCode masters, `install` sets a 1-hour per-call timeout on the hub server.
+- **Progress.** `agent_status` reports elapsed time, activity count and the last tool call / message, so a busy child is distinguishable from a stuck one. `agent_log` is a condensed timeline (commands run, files edited, messages) built while the child runs.
+- **Results.** `get_result` / `wait_for_agents` return the final message, the exact files the child changed this turn (tree snapshot before vs after, so the master's own uncommitted edits are never attributed to the child), a diff stat, and token usage / cost.
+- **Attachments.** `attach: {diff: true}` inlines the uncommitted working-tree diff (untracked files included); `attach: {files: […]}` inlines file contents. Works on `spawn_agent` and `send_to_agent`.
+- **Isolation.** `isolation: "worktree"` gives a child its own git worktree on branch `hub/<id>`, created from HEAD — use it when children edit in parallel; merge with `git merge hub/<id>`. Worktrees are left in place for you.
 
-`isolation: "worktree"` gives a child its own git worktree on branch `hub/<id>` — use it when children edit files in parallel; merge with `git merge hub/<id>`. Worktrees are left in place for you.
+Per-child artifacts persist under `.context/agents/<id>/`: `meta.json`, `transcript.jsonl` (every event), `activity.jsonl` (condensed timeline), `stderr.log`, `last-message.md`.
 
-Per-child artifacts persist under `.context/agents/<id>/`: `meta.json`, `transcript.jsonl` (every event), `stderr.log`, `last-message.md`.
+## Reliability notes
 
-## Notes & knobs
-
-- `AGENT_HUB_MAX_CONCURRENT` (default 4) caps concurrent children; `timeout_minutes` per spawn (default 30).
-- Children die with the master session (they're subprocesses of the hub); their sessions remain resumable from a new session via `send_to_agent`.
-- pi children need a provider with working credentials (`pi /login`); pi has no MCP client, so it's child-only by design.
+- Children get `PWD` set to their cwd: OpenCode resolves its project directory from `$PWD`, so without this OpenCode children silently worked in the master's directory.
+- OpenCode launches are staggered by 2 s and retried on "database is locked" (its sqlite store rejects simultaneous starts).
+- A child that was `running` when its hub died (orphan) is marked `failed` on next sight instead of blocking `send_to_agent` forever; its harness session usually still resumes.
+- Children are killed when the master session ends (signal or stdin close). Their sessions remain resumable from a new session via `send_to_agent`.
+- Follow-up turns reuse the spawn's `timeout_minutes`. `meta.json` is written atomically.
+- `AGENT_HUB_MAX_CONCURRENT` (default 4) caps concurrent children.
 - Everything runs with approvals bypassed on a personal machine by deliberate choice. Git is the undo button.
-- `node dist/index.js uninstall` reverses the registration (keeps the roles file).
+- `node dist/index.js uninstall` reverses the registration.

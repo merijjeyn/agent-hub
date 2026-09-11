@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Personal cross-harness agent orchestration layer: an MCP server that lets a master coding agent (Claude Code, Codex, OpenCode) spawn and converse with child agents on any harness (claude, codex, opencode, pi).",
   "type": "module",
   "bin": {

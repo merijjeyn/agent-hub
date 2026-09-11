@@ -22,10 +22,11 @@ switch (cmd) {
     console.log(`agent-hub — personal cross-harness agent orchestration layer
 
 Usage:
-  agent-hub serve                 Run the MCP stdio server (what harnesses invoke)
-  agent-hub doctor [harness...]   Smoke-test spawn + resume on each harness
-  agent-hub install               Register in claude/codex/opencode global config,
-                                  write default roles, add usage nudges
-  agent-hub uninstall             Undo install (roles file is kept)`);
+  agent-hub serve               Run the MCP stdio server (what harnesses invoke)
+  agent-hub doctor [type...]    Smoke-test spawn + follow-up on each agent type
+                                (fable, astra, sol, kimi, glm, muse)
+  agent-hub install             Register in claude/codex/opencode global config
+                                and add usage nudges to their instructions files
+  agent-hub uninstall           Undo install`);
     if (cmd !== "help" && cmd !== "--help" && cmd !== "-h") process.exitCode = 1;
 }

@@ -3,55 +3,33 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { join, relative } from "node:path";
 import { AgentManager, HubError } from "./manager.js";
-import { loadRoles, ROLES_PATH } from "./roles.js";
-import { HARNESSES, type AgentMeta } from "./types.js";
+import { describeTypes, loadTypes, TYPES_PATH } from "./agent-types.js";
+import type { AgentMeta } from "./types.js";
+import { TERMINAL_STATES } from "./types.js";
 
-const VERSION = "0.1.0";
-const RESULT_TRUNCATE = 8000;
+const VERSION = "0.2.0";
+const RESULT_TRUNCATE = 10_000;
+const WAIT_DEFAULT_S = 25 * 60;
+const WAIT_MAX_S = 60 * 60;
+const PROGRESS_TICK_MS = 30_000;
 
-const MASTER_INSTRUCTIONS = `Agent Hub: spawn and converse with CHILD coding agents running on other harnesses/models (claude, codex → GPT-5.6, opencode → Kimi K3, pi). Delegate when a different model fits a subtask (design vs implementation vs review), when you want a second opinion from another model family, or to parallelize work. Children run fully autonomously (auto-approved) in this workspace; their file edits land in your working tree like your own.
-
-Gradual exploration: call hub_guide() once for patterns and examples → list_roles() for the configured role shortcuts → spawn_agent() to start a child → agent_status()/get_result() to collect → send_to_agent() to continue a child's session with full context. Full per-child transcripts persist under .context/agents/<id>/.`;
+const MASTER_INSTRUCTIONS = `Agent Hub: hand self-contained tasks to CHILD coding agents on other models and keep working. spawn_agent({type, prompt}) starts one — types: fable (Claude Code), astra / sol (Codex, GPT-6 / GPT-5.6), kimi / glm / muse (OpenCode). wait_for_agents blocks until a child finishes and returns its result; on Claude Code that call moves to the background after 2 minutes and the result arrives as a task notification. Children start with no context, run auto-approved in this workspace, and their edits land in your working tree. Write the prompt like a ticket (goal, files, constraints, done-when). Never ask a child to spawn agents.`;
 
 const CHILD_INSTRUCTIONS = `Agent Hub (child mode): this session is itself a hub-spawned CHILD agent. The spawn/orchestration tools are intentionally disabled here (nesting is capped at one level). Do the task you were given and report back to your master in your final message.`;
 
-const GUIDE = `# Agent Hub guide
-
-You are a MASTER agent. Agent Hub lets you delegate to CHILD coding agents on
-other harnesses/models. Children are real agents: they read/write files and run
-commands in this workspace, fully auto-approved, and each child is a persistent
-conversation you can continue.
-
-## Harnesses and models
-- claude   — Claude Code. Models: "opus", "sonnet", "haiku", or full model ids.
-- codex    — OpenAI Codex CLI. Models: "gpt-5.6-sol" (flagship), "gpt-5.6-terra", "gpt-5.6-luna" (fast).
-- opencode — OpenCode. Models as "provider/model", e.g. "moonshotai/kimi-k3".
-- pi       — minimal harness, needs provider + model, e.g. provider "openai-codex", model "gpt-5.6-luna".
-
-## Workflow
-1. list_roles() — see preconfigured role shortcuts (designer/implementer/reviewer/…).
-2. spawn_agent({role:"implementer", prompt:"…"}) or spawn_agent({harness:"codex", model:"gpt-5.6-sol", prompt:"…"}).
-   - Async by default: you get an agent_id back immediately.
-   - Poll agent_status({agent_id}) every 30–60s (e.g. run \`sleep 30\` in your shell between polls). Implementation tasks typically take 2–15 minutes.
-   - wait:true blocks until done — fine for quick questions, risky for long tasks (MCP client timeouts).
-3. get_result({agent_id}) — final message + paths to the full transcript.
-4. send_to_agent({agent_id, message:"…"}) — continue that child's session; it keeps full context. Iterate as many turns as needed.
-
-## Patterns
-- Pipeline: design yourself → spawn implementer → review its diff with a reviewer child → send fixes back to the implementer.
-- Second opinion: spawn_agent({role:"reviewer", prompt:"Critique this plan: …", wait:true}) before you commit to an approach.
-- Parallel attempts: spawn two implementers with isolation:"worktree" (each gets its own git worktree + branch hub/<id>), compare, merge the winner: \`git merge hub/<id>\` or cherry-pick. Worktrees are left in place for you to merge/delete.
-- Cross-model debate: give child A's answer to child B and ask for holes.
-
-## Prompting children
-Children start with NO context beyond your prompt and the workspace files. Write
-prompts like a good ticket: goal, relevant files/paths, constraints, definition
-of done, and tell them to end with a clear summary of what they changed.
-
-## Bookkeeping
-- Everything persists under .context/agents/<id>/ (meta.json, transcript.jsonl, stderr.log, last-message.md).
-- Children never get hub tools (depth cap = 1) — don't ask them to spawn agents; orchestrate from here.
-- Roles are configured in ${ROLES_PATH} (TOML; the human can edit).`;
+const attachSchema = z
+  .object({
+    diff: z
+      .boolean()
+      .optional()
+      .describe("Inline the uncommitted working-tree diff (vs HEAD, untracked files included) into the prompt. Use for reviews of your current changes."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Inline these files' contents into the prompt (paths relative to the workspace). Use for specs, plans, or the exact files the child must follow."),
+  })
+  .optional()
+  .describe("Context the hub inlines into the prompt so you don't paste it by hand.");
 
 function truncate(text: string | undefined, dir: string): string | undefined {
   if (text === undefined) return undefined;
@@ -79,27 +57,55 @@ function fail(e: unknown) {
   };
 }
 
+function secondsSince(iso: string | undefined): number | undefined {
+  if (!iso) return undefined;
+  return Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+}
+
+function progress(m: AgentMeta) {
+  const running = m.state === "running" || m.state === "queued";
+  return {
+    elapsed_s: secondsSince(m.turnStartedAt ?? m.startedAt),
+    activity_count: m.activityCount,
+    ...(m.lastActivity
+      ? {
+          last_activity: {
+            kind: m.lastActivity.kind,
+            summary: m.lastActivity.summary,
+            ...(running ? { seconds_ago: secondsSince(m.lastActivity.at) } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 function summarize(m: AgentMeta, manager: AgentManager, full: boolean) {
   const dir = manager.agentDir(m.id);
   const rel = (p: string) => relative(m.workspace, p) || p;
   const base: Record<string, unknown> = {
     agent_id: m.id,
     state: m.state,
-    harness: m.harness,
-    ...(m.model ? { model: m.model } : {}),
-    ...(m.provider ? { provider: m.provider } : {}),
-    ...(m.role ? { role: m.role } : {}),
+    type: m.type,
+    model: `${m.harness}/${m.model}`,
     turns: m.turns,
-    cwd: m.cwd,
-    ...(m.worktree ? { worktree: { path: m.worktree.path, branch: m.worktree.branch } } : {}),
-    started_at: m.startedAt,
-    ...(m.endedAt ? { ended_at: m.endedAt } : {}),
+    ...progress(m),
+    ...(m.worktree ? { worktree: { path: m.worktree.path, branch: m.worktree.branch } } : { cwd: m.cwd }),
     ...(m.error ? { error: m.error } : {}),
   };
   if (full) {
-    base.last_message = truncate(m.lastMessage, dir) ?? "(no final message parsed — see transcript)";
+    base.last_message = truncate(m.lastMessage, dir) ?? "(no final message parsed — see agent_log / transcript)";
+    if (m.changes) {
+      base.changes =
+        m.changes.files.length === 0
+          ? "no files changed in this turn"
+          : {
+              files: m.changes.files.map((f) => `${f.status} ${f.path}`),
+              stat: m.changes.stat,
+            };
+    }
+    if (m.turnUsage) base.usage_this_turn = m.turnUsage;
+    if (m.usage && m.turns > 1) base.usage_total = m.usage;
     base.transcript = rel(join(dir, "transcript.jsonl"));
-    base.stderr_log = rel(join(dir, "stderr.log"));
   }
   return base;
 }
@@ -108,15 +114,15 @@ function stateHint(m: AgentMeta): string {
   switch (m.state) {
     case "queued":
     case "running":
-      return `Child is working. Poll agent_status({agent_id:"${m.id}"}) every 30-60s (run \`sleep 30\` between polls), then get_result. Long implementation tasks can take many minutes.`;
+      return `Working. wait_for_agents({agent_ids:["${m.id}"]}) blocks until it finishes; agent_status shows progress; agent_log shows what it has done so far.`;
     case "done":
-      return `Done. get_result({agent_id:"${m.id}"}) for the full message, or send_to_agent({agent_id:"${m.id}", message:"…"}) to continue this child's session — it keeps full context.`;
+      return `Done. send_to_agent({agent_id:"${m.id}", message:"…"}) continues this child's session with full context (e.g. to fix review findings).`;
     case "failed":
-      return `Failed — see error. The transcript and stderr_log have details. You can retry with send_to_agent (same session) or spawn a fresh agent.`;
+      return `Failed — see error. agent_log has the timeline. send_to_agent resumes the same session if it has one; otherwise spawn a fresh agent.`;
     case "timed_out":
-      return `Timed out. The session is intact: send_to_agent({agent_id:"${m.id}", message:"continue"}) to resume, or raise timeout_minutes on the next spawn.`;
+      return `Timed out. The session is intact: send_to_agent({agent_id:"${m.id}", message:"continue"}) to resume, or spawn again with a higher timeout_minutes.`;
     case "killed":
-      return `Killed. Spawn a fresh agent to redo the work; the partial transcript remains on disk.`;
+      return `Killed. The partial transcript remains; spawn a fresh agent to redo the work.`;
   }
 }
 
@@ -149,86 +155,51 @@ export async function serve(): Promise<void> {
   }
 
   const manager = new AgentManager();
-  process.on("SIGTERM", () => {
+  const shutdown = () => {
     manager.killAll();
     process.exit(0);
-  });
-  process.on("SIGINT", () => {
-    manager.killAll();
-    process.exit(0);
-  });
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  // Children must not outlive the master: if the harness closes our stdin
+  // (session ended without a signal), take the children down too.
+  process.stdin.on("end", shutdown);
+  process.stdin.on("close", shutdown);
 
-  server.registerTool(
-    "hub_guide",
-    {
-      description:
-        "START HERE once per session if you haven't used Agent Hub before: returns the full usage guide — available harnesses/models, the spawn → poll → result → follow-up workflow, delegation patterns (pipeline, second opinion, parallel worktree attempts), and prompting tips for child agents.",
-      inputSchema: {},
-    },
-    async () => ok({ guide: GUIDE, next: "Call list_roles() to see configured role shortcuts." })
-  );
-
-  server.registerTool(
-    "list_roles",
-    {
-      description:
-        "List configured role shortcuts (designer, implementer, reviewer, …) mapping to a harness + model + preamble. Use a role in spawn_agent instead of hardcoding harness/model. Roles live in ~/.agent-hub/roles.toml (human-editable).",
-      inputSchema: {},
-    },
-    async () => {
-      const roles = loadRoles();
-      return ok({
-        roles: Object.fromEntries(
-          Object.entries(roles).map(([name, r]) => [
-            name,
-            {
-              harness: r.harness,
-              ...(r.model ? { model: r.model } : {}),
-              ...(r.provider ? { provider: r.provider } : {}),
-              ...(r.description ? { description: r.description } : {}),
-              ...(r.preamble ? { has_preamble: true } : {}),
-            },
-          ])
-        ),
-        roles_file: ROLES_PATH,
-        hint: `Spawn with a role: spawn_agent({role:"reviewer", prompt:"…"}). Or bypass roles: spawn_agent({harness:"codex", model:"gpt-5.6-sol", prompt:"…"}). Valid harnesses: ${HARNESSES.join(", ")}.`,
-      });
-    }
-  );
+  const types = loadTypes();
+  const typeNames = Object.keys(types) as [string, ...string[]];
 
   server.registerTool(
     "spawn_agent",
     {
-      description:
-        "Spawn a CHILD coding agent on another harness/model to do real work in this workspace. The child can read/write files and run commands, fully auto-approved, and its edits land in the working tree. Provide either role (see list_roles) or harness (+ optional model; opencode models are 'provider/model'; pi also needs provider). Async by default: returns agent_id immediately — poll agent_status, then get_result. Children start with zero context: write the prompt like a good ticket (goal, files, constraints, definition of done, 'end with a summary of changes'). Use isolation:'worktree' when multiple children will edit files at the same time (each gets its own git worktree + branch). wait:true blocks until the child finishes — only for quick tasks. Example: spawn_agent({role:'implementer', prompt:'Implement X in src/foo.ts. Constraints: … Done when: tests pass. End with a summary.'})",
+      description: `Start a CHILD coding agent on another model to do real work in this workspace, then keep working yourself. Returns an agent_id immediately; collect the result with wait_for_agents. Types:
+${describeTypes(types)}
+
+The child reads/writes files and runs commands fully auto-approved; its edits land in your working tree (or in its own git worktree + branch hub/<id> with isolation:'worktree' — use that when several children edit at once, or to keep an experiment off your tree). It starts with ZERO context beyond your prompt and the files, so write the prompt like a ticket: goal, relevant files/paths, constraints, definition of done. Use attach to inline your uncommitted diff or specific files instead of pasting them. Good delegations: a parallel implementation slice, a review or second opinion from a different model family, a long mechanical job. Don't delegate what you can finish faster yourself. Example: spawn_agent({type:'sol', prompt:'Implement X in src/foo.ts. Constraints: … Done when: tests pass.'})`,
       inputSchema: {
-        role: z.string().optional().describe("Role shortcut from list_roles (e.g. 'reviewer')"),
-        harness: z.enum(["claude", "codex", "opencode", "pi"]).optional(),
-        model: z
-          .string()
-          .optional()
-          .describe(
-            "Model id. claude: opus/sonnet/haiku. codex: gpt-5.6-sol|terra|luna. opencode: provider/model e.g. moonshotai/kimi-k3. pi: model id."
-          ),
-        provider: z.string().optional().describe("pi only, e.g. 'openai-codex' or 'anthropic'"),
-        prompt: z.string().describe("Full task brief for the child — it has no other context"),
-        cwd: z.string().optional().describe("Working directory (default: this workspace root)"),
+        type: z.enum(typeNames).describe(`Which model/harness runs the child (see list above). Override ids in ${TYPES_PATH} if they change.`),
+        prompt: z.string().describe("Full task brief for the child — it has no other context."),
+        attach: attachSchema,
         isolation: z
           .enum(["shared", "worktree"])
           .optional()
-          .describe("'worktree' gives the child its own git worktree + branch hub/<id>"),
-        wait: z.boolean().optional().describe("Block until the child finishes (default false)"),
-        timeout_minutes: z.number().optional().describe("Kill the child after this long (default 30)"),
+          .describe("'shared' (default) edits your working tree directly; 'worktree' gives the child its own git worktree + branch hub/<id> created from HEAD (your uncommitted changes are not in it — use attach.diff to show them)."),
+        cwd: z.string().optional().describe("Working directory (default: this workspace root)."),
+        timeout_minutes: z.number().optional().describe("Kill the child after this long (default 30). Applies to follow-up turns too."),
+        wait: z
+          .boolean()
+          .optional()
+          .describe("Block until the child finishes and return its full result (same as calling wait_for_agents right away). On Claude Code a call over 2 minutes is auto-backgrounded and the result arrives as a task notification."),
       },
     },
-    async (args) => {
+    async (args, extra) => {
       try {
         let meta = await manager.spawn(args);
-        if (args.wait) meta = await manager.waitFor(meta.id);
-        return ok({
-          ...summarize(meta, manager, Boolean(args.wait)),
-          hint: stateHint(meta),
-        });
+        if (args.wait) {
+          const r = await waitWithProgress(manager, [meta.id], meta.timeoutMinutes * 60, extra);
+          meta = r.agents[0];
+        }
+        return ok({ ...summarize(meta, manager, Boolean(args.wait)), hint: stateHint(meta) });
       } catch (e) {
         return fail(e);
       }
@@ -239,20 +210,59 @@ export async function serve(): Promise<void> {
     "send_to_agent",
     {
       description:
-        "Send a follow-up message to an existing child agent — it resumes its harness session with FULL context of its previous turns, so you don't repeat background. Use for iteration ('now fix the review findings: …'), clarification, or steering. Only valid when the child is not currently running. Async by default like spawn_agent; poll agent_status then get_result.",
+        "Send a follow-up message to an existing child — it resumes its harness session with FULL memory of its previous turns, so don't repeat the background. Use it to iterate ('now address these review findings: …'), clarify, or steer. Only valid when the child is not running. Returns immediately; collect with wait_for_agents (or pass wait:true).",
       inputSchema: {
         agent_id: z.string(),
         message: z.string(),
-        wait: z.boolean().optional().describe("Block until the turn finishes (default false)"),
+        attach: attachSchema,
+        wait: z.boolean().optional().describe("Block until the turn finishes and return the full result."),
       },
     },
-    async ({ agent_id, message, wait }) => {
+    async ({ agent_id, message, attach, wait }, extra) => {
       try {
-        let meta = await manager.send(agent_id, message, Boolean(wait));
-        if (wait) meta = await manager.waitFor(agent_id);
+        let meta = await manager.send(agent_id, message, attach);
+        if (wait) {
+          const r = await waitWithProgress(manager, [agent_id], meta.timeoutMinutes * 60, extra);
+          meta = r.agents[0];
+        }
+        return ok({ ...summarize(meta, manager, Boolean(wait)), hint: stateHint(meta) });
+      } catch (e) {
+        return fail(e);
+      }
+    }
+  );
+
+  server.registerTool(
+    "wait_for_agents",
+    {
+      description:
+        "Block until any of the given children (default: all running ones) finishes, then return full results for the finished ones and progress for the rest. Call it right after spawning instead of polling. On Claude Code the call is moved to a background task after 2 minutes and its result is delivered as a task notification, so you can keep working meanwhile. Returns early on timeout with timed_out:true — just call it again.",
+      inputSchema: {
+        agent_ids: z.array(z.string()).optional().describe("Children to wait on (default: every running child in this workspace)."),
+        timeout_seconds: z
+          .number()
+          .optional()
+          .describe(`Give up waiting after this long (default ${WAIT_DEFAULT_S}, max ${WAIT_MAX_S}). Children keep running regardless.`),
+      },
+    },
+    async ({ agent_ids, timeout_seconds }, extra) => {
+      try {
+        const timeout = Math.min(Math.max(1, timeout_seconds ?? WAIT_DEFAULT_S), WAIT_MAX_S);
+        const r = await waitWithProgress(manager, agent_ids, timeout, extra);
+        const finished = r.agents.filter((m) => TERMINAL_STATES.includes(m.state));
+        const running = r.agents.filter((m) => !TERMINAL_STATES.includes(m.state));
         return ok({
-          ...summarize(meta, manager, Boolean(wait)),
-          hint: stateHint(meta),
+          finished: finished.map((m) => ({ ...summarize(m, manager, true), hint: stateHint(m) })),
+          still_running: running.map((m) => summarize(m, manager, false)),
+          timed_out: r.timedOut,
+          hint:
+            r.agents.length === 0
+              ? "No running children to wait for."
+              : r.timedOut
+                ? "Timed out waiting; children are still running. Call wait_for_agents again, or agent_log to see what they're doing."
+                : running.length
+                  ? "Some children are still running — call wait_for_agents again for them."
+                  : "All watched children finished.",
         });
       } catch (e) {
         return fail(e);
@@ -264,7 +274,7 @@ export async function serve(): Promise<void> {
     "agent_status",
     {
       description:
-        "Cheap progress check. With agent_id: that child's state (queued/running/done/failed/timed_out/killed). Without: one-line status of every child in this workspace. While a child runs, poll every 30-60s (run `sleep 30` in your shell between polls). When state is 'done', call get_result.",
+        "Cheap progress check. With agent_id: state, elapsed time, activity count and the last thing the child did (so you can tell 'busy' from 'stuck'). Without: one line per child in this workspace, including ones from earlier sessions.",
       inputSchema: {
         agent_id: z.string().optional(),
       },
@@ -280,15 +290,15 @@ export async function serve(): Promise<void> {
           agents: metas.map((m) => ({
             agent_id: m.id,
             state: m.state,
-            harness: m.harness,
-            ...(m.role ? { role: m.role } : {}),
+            type: m.type,
             turns: m.turns,
             started_at: m.startedAt,
+            ...(m.lastActivity ? { last_activity: m.lastActivity.summary } : {}),
           })),
           hint:
             metas.length === 0
-              ? "No children yet. spawn_agent to start one (see hub_guide / list_roles)."
-              : "get_result({agent_id}) for details on any of these.",
+              ? "No children yet. spawn_agent to start one."
+              : "get_result({agent_id}) for a finished child's output; agent_log({agent_id}) for its timeline.",
         });
       } catch (e) {
         return fail(e);
@@ -300,7 +310,7 @@ export async function serve(): Promise<void> {
     "get_result",
     {
       description:
-        "Fetch a child's outcome: final message (truncated if huge), error if any, and paths to its full transcript (JSONL of everything it did) and stderr log. Also shows worktree path/branch for isolated children so you can merge their work (git merge hub/<id>).",
+        "Fetch a child's outcome: final message, error if any, the files it changed this turn (with a diff stat), token usage/cost, and the transcript path. For worktree children also the branch to merge (git merge hub/<id>).",
       inputSchema: {
         agent_id: z.string(),
       },
@@ -316,10 +326,42 @@ export async function serve(): Promise<void> {
   );
 
   server.registerTool(
+    "agent_log",
+    {
+      description:
+        "Condensed timeline of what a child has done: each tool call (commands run, files read/edited) and each message it wrote, newest last. Use it to audit a finished child or to see what a running one is up to, without reading the raw transcript.",
+      inputSchema: {
+        agent_id: z.string(),
+        tail: z.number().optional().describe("How many most-recent entries to return (default 40)."),
+      },
+    },
+    async ({ agent_id, tail }) => {
+      try {
+        const m = manager.status(agent_id)[0];
+        const log = manager.readLog(agent_id, Math.max(1, Math.min(tail ?? 40, 500)));
+        const t0 = Date.parse(m.startedAt);
+        return ok({
+          agent_id,
+          state: m.state,
+          total_entries: log.total,
+          showing: log.entries.length,
+          entries: log.entries.map((a) => {
+            const dt = Math.max(0, Math.round((Date.parse(a.at) - t0) / 1000));
+            return `[+${dt}s t${a.turn} ${a.kind}] ${a.summary}`;
+          }),
+          transcript: relative(m.workspace, join(manager.agentDir(agent_id), "transcript.jsonl")),
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    }
+  );
+
+  server.registerTool(
     "kill_agent",
     {
       description:
-        "Terminate a running child agent (SIGTERM, then SIGKILL). Its partial transcript and any worktree are left on disk. Use when a child is stuck, looping, or no longer needed.",
+        "Terminate a running child (SIGTERM, then SIGKILL). Its partial transcript and any worktree are left on disk. Check agent_log first — a child that is still making tool calls is usually working, not stuck.",
       inputSchema: {
         agent_id: z.string(),
       },
@@ -335,5 +377,41 @@ export async function serve(): Promise<void> {
   );
 
   await server.connect(new StdioServerTransport());
-  console.error(`[agent-hub] serving (workspace: ${manager.workspace})`);
+  console.error(`[agent-hub] v${VERSION} serving (workspace: ${manager.workspace})`);
+}
+
+/**
+ * Wait for children while emitting MCP progress notifications (when the
+ * client supplied a progressToken) so idle-timeouts don't fire on long waits,
+ * and honor the client's cancellation signal.
+ */
+async function waitWithProgress(
+  manager: AgentManager,
+  ids: string[] | undefined,
+  timeoutS: number,
+  extra: any
+): Promise<{ agents: AgentMeta[]; timedOut: boolean }> {
+  const token = extra?._meta?.progressToken;
+  const onTick =
+    token !== undefined && typeof extra?.sendNotification === "function"
+      ? (elapsedMs: number) => {
+          const running = manager
+            .status()
+            .filter((m) => (ids ? ids.includes(m.id) : true) && !TERMINAL_STATES.includes(m.state));
+          const message = running
+            .map((m) => `${m.id}: ${m.lastActivity?.summary ?? m.state}`)
+            .join(" | ");
+          extra
+            .sendNotification({
+              method: "notifications/progress",
+              params: { progressToken: token, progress: Math.round(elapsedMs / 1000), message },
+            })
+            .catch(() => {});
+        }
+      : undefined;
+  return manager.waitForAny(ids, timeoutS * 1000, {
+    signal: extra?.signal,
+    onTick,
+    tickMs: PROGRESS_TICK_MS,
+  });
 }
