@@ -27,7 +27,7 @@ Instead of harness/model knobs, the master picks a **type**:
 | fable  | Claude Code, `fable` alias     | design, tricky debugging, review           |
 | opus   | Claude Code, `claude-opus-5-5` | implementation and review, cheaper than fable |
 | astra  | Codex, `gpt-6-astra`           | heavy implementation, long autonomous runs |
-| sol    | Codex, `gpt-5.6-sol`           | implementation at lower cost               |
+| sol    | Codex, `gpt-6.1-sol`           | implementation at lower cost               |
 | kimi   | OpenCode, `moonshotai/kimi-k3` | independent review / second opinion        |
 | glm    | OpenCode, `opencode/glm-5.3`   | fast, cheap mechanical work                |
 | muse   | OpenCode, `opencode/muse-spark-1.3` | another model family for cross-checks |

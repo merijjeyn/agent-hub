@@ -57,8 +57,8 @@ export const DEFAULT_TYPES: Record<string, Omit<AgentTypeDef, "defaultEffort">> 
   },
   sol: {
     harness: "codex",
-    model: "gpt-5.6-sol",
-    description: "Codex on GPT-5.6 Sol. Solid implementation at lower cost than astra.",
+    model: "gpt-6.1-sol",
+    description: "Codex on GPT-6.1 Sol. Solid implementation at lower cost than astra.",
     efforts: CODEX_EFFORTS,
   },
   kimi: {
