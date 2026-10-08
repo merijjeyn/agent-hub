@@ -57,7 +57,7 @@ check(
   `got: ${tools.join(", ")}`
 );
 const spawnTool = (await master.listTools()).tools.find((t) => t.name === "spawn_agent");
-check("spawn_agent description lists types", /fable.*astra.*sol.*kimi.*glm.*muse/s.test(spawnTool.description));
+check("spawn_agent description lists types", /fable.*opus.*astra.*sol.*kimi.*glm.*muse/s.test(spawnTool.description));
 
 // spawn + wait (attach.diff exercised)
 const spawned = parse(

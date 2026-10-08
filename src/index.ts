@@ -24,7 +24,7 @@ switch (cmd) {
 Usage:
   agent-hub serve               Run the MCP stdio server (what harnesses invoke)
   agent-hub doctor [type...]    Smoke-test spawn + follow-up on each agent type
-                                (fable, astra, sol, kimi, glm, muse)
+                                (fable, opus, astra, sol, kimi, glm, muse)
   agent-hub install             Register in claude/codex/opencode global config
                                 and add usage nudges to their instructions files
   agent-hub uninstall           Undo install`);

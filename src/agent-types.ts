@@ -27,6 +27,11 @@ export const DEFAULT_TYPES: Record<string, AgentTypeDef> = {
     model: "fable",
     description: "Claude Code on the latest Fable model (Anthropic flagship). Strongest general reasoning; best for design, tricky debugging, review.",
   },
+  opus: {
+    harness: "claude",
+    model: "claude-opus-5-5",
+    description: "Claude Code on Claude Opus 5.5. Strong implementation and review from the Claude family at lower cost than fable.",
+  },
   astra: {
     harness: "codex",
     model: "gpt-6-astra",
