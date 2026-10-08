@@ -70,16 +70,22 @@ class ClaudeParser implements RunParser {
   }
 }
 
+// claude only warns on an unknown --effort and falls back to its default, so
+// the manager validates the level before it gets here.
+function effortFlags(effort?: string): string[] {
+  return effort ? ["--effort", effort] : [];
+}
+
 export const claudeAdapter: Adapter = {
   harness: "claude",
   bin: "claude",
 
-  buildSpawn({ prompt, model }): BuildResult {
-    return { args: ["-p", prompt, ...BASE_FLAGS, "--model", model] };
+  buildSpawn({ prompt, model, effort }): BuildResult {
+    return { args: ["-p", prompt, ...BASE_FLAGS, "--model", model, ...effortFlags(effort)] };
   },
 
-  buildResume({ sessionRef, message, model }): BuildResult {
-    return { args: ["-p", message, "--resume", sessionRef, ...BASE_FLAGS, "--model", model] };
+  buildResume({ sessionRef, message, model, effort }): BuildResult {
+    return { args: ["-p", message, "--resume", sessionRef, ...BASE_FLAGS, "--model", model, ...effortFlags(effort)] };
   },
 
   newParser: () => new ClaudeParser(),

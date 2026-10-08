@@ -32,11 +32,24 @@ Instead of harness/model knobs, the master picks a **type**:
 | glm    | OpenCode, `opencode/glm-5.3`   | fast, cheap mechanical work                |
 | muse   | OpenCode, `opencode/muse-spark-1.3` | another model family for cross-checks |
 
+Each type also has a set of thinking-effort levels, passed as `spawn_agent({type, prompt, effort})` and kept for follow-up turns. An effort the type doesn't offer is rejected with the valid list. With no effort given, a spawn runs at `xhigh` where the type offers it, otherwise at the harness default:
+
+| type          | efforts                                   | default |
+|---------------|-------------------------------------------|---------|
+| fable, opus   | low, medium, high, xhigh, max             | xhigh   |
+| astra, sol    | low, medium, high, xhigh, max, ultra      | xhigh   |
+| kimi, glm     | low, high, max                            | harness default |
+| muse          | minimal, low, medium, high, xhigh         | xhigh   |
+
+They map to `claude --effort`, codex `-c model_reasoning_effort=…` and `opencode run --variant`.
+
 Model ids are built in and verified against the CLIs on this machine. Override or add types in `~/.agent-hub/types.toml` when ids churn:
 
 ```toml
 [astra]
 model = "gpt-6.1-astra"
+efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]   # optional; inherited from the built-in type when omitted
+default_effort = "high"                                         # optional; must be one of efforts
 ```
 
 ## Using it (as the master agent)

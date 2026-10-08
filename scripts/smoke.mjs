@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const entry = join(root, "dist", "index.js");
 const TYPE = process.argv[2] ?? "glm";
+const { loadTypes } = await import(join(root, "dist", "agent-types.js"));
+const TYPE_DEF = loadTypes()[TYPE];
 let failures = 0;
 
 function check(name, cond, detail = "") {
@@ -59,7 +61,20 @@ check(
 const spawnTool = (await master.listTools()).tools.find((t) => t.name === "spawn_agent");
 check("spawn_agent description lists types", /fable.*opus.*astra.*sol.*kimi.*glm.*muse/s.test(spawnTool.description));
 
-// spawn + wait (attach.diff exercised)
+check("spawn_agent description lists efforts and defaults", /fable = claude\/fable:.*Efforts: low, medium, high, xhigh, max \(default xhigh\)/.test(spawnTool.description), spawnTool.description.split("\n").find((l) => l.startsWith("fable")));
+
+// effort validation: rejected before anything is launched
+const rejected = await master.callTool({ name: "spawn_agent", arguments: { type: "glm", prompt: "unused", effort: "xhigh" } });
+const rejectedBody = parse(rejected);
+check("effort a type lacks is rejected", rejected.isError === true && /not available for type "glm"/.test(rejectedBody.error), JSON.stringify(rejectedBody));
+check("rejection lists the valid efforts", /Valid efforts for glm: low, high, max/.test(rejectedBody.hint ?? ""), JSON.stringify(rejectedBody));
+const bogus = await master.callTool({ name: "spawn_agent", arguments: { type: "fable", prompt: "unused", effort: "bogus" } });
+check("unknown effort is rejected", bogus.isError === true && /Valid efforts for fable: low, medium, high, xhigh, max/.test(parse(bogus).hint ?? ""), JSON.stringify(parse(bogus)));
+const afterRejects = parse(await master.callTool({ name: "agent_status", arguments: {} }));
+check("rejected spawns leave no agents behind", (afterRejects.agents ?? []).length === 0, JSON.stringify(afterRejects));
+
+// spawn + wait (attach.diff exercised; explicit effort = the type's lowest)
+const EXPLICIT_EFFORT = TYPE_DEF.efforts[0];
 const spawned = parse(
   await master.callTool({
     name: "spawn_agent",
@@ -67,6 +82,7 @@ const spawned = parse(
       type: TYPE,
       prompt: "Reply with exactly: HUB_OK — do not use any tools.",
       attach: { diff: true, files: ["README.md"] },
+      ...(EXPLICIT_EFFORT ? { effort: EXPLICIT_EFFORT } : {}),
       wait: true,
     },
   })
@@ -75,6 +91,9 @@ check("spawn_agent(wait) completes", spawned.state === "done", JSON.stringify(sp
 check("child replied HUB_OK", (spawned.last_message ?? "").includes("HUB_OK"), spawned.last_message);
 check("no file changes reported", spawned.changes === "no files changed in this turn", JSON.stringify(spawned.changes));
 check("usage captured", spawned.usage_this_turn?.input_tokens > 0, JSON.stringify(spawned.usage_this_turn));
+if (EXPLICIT_EFFORT) {
+  check("explicit effort recorded", spawned.effort === EXPLICIT_EFFORT, `effort=${spawned.effort}`);
+}
 
 // follow-up
 const followup = parse(
@@ -86,6 +105,12 @@ const followup = parse(
 check("send_to_agent resumes session", (followup.last_message ?? "").includes("HUB_OK2"), JSON.stringify(followup));
 check("turn counter incremented", followup.turns === 2, `turns=${followup.turns}`);
 check("cumulative usage present", followup.usage_total?.input_tokens >= followup.usage_this_turn?.input_tokens);
+if (EXPLICIT_EFFORT) {
+  const turns = readFileSync(join(ws, ".context", "agents", spawned.agent_id, "transcript.jsonl"), "utf8")
+    .split("\n").filter((l) => l.includes('"hub.turn"')).map((l) => JSON.parse(l).argv);
+  const hasEffort = (argv) => argv.some((a, i) => (a === EXPLICIT_EFFORT && /^--(effort|variant)$/.test(argv[i - 1])) || a === `model_reasoning_effort="${EXPLICIT_EFFORT}"`);
+  check("effort passed to the harness on both turns", turns.length === 2 && turns.every(hasEffort), JSON.stringify(turns).slice(0, 600));
+}
 
 // async spawn in a worktree + wait_for_agents + change tracking + log
 const wt = parse(
@@ -99,6 +124,7 @@ const wt = parse(
   })
 );
 check("worktree spawn returns immediately", wt.state === "queued" || wt.state === "running", JSON.stringify(wt));
+check("omitted effort uses the type default", wt.effort === TYPE_DEF.defaultEffort, `effort=${wt.effort}, default=${TYPE_DEF.defaultEffort}`);
 const status = parse(await master.callTool({ name: "agent_status", arguments: { agent_id: wt.agent_id } }));
 check("agent_status has progress fields", typeof status.elapsed_s === "number" && typeof status.activity_count === "number", JSON.stringify(status));
 

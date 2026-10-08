@@ -88,16 +88,20 @@ class CodexParser implements RunParser {
   }
 }
 
+function effortFlags(effort?: string): string[] {
+  return effort ? ["-c", `model_reasoning_effort="${effort}"`] : [];
+}
+
 export const codexAdapter: Adapter = {
   harness: "codex",
   bin: "codex",
 
-  buildSpawn({ prompt, model }): BuildResult {
-    return { args: ["exec", prompt, ...BASE_FLAGS, "-m", model] };
+  buildSpawn({ prompt, model, effort }): BuildResult {
+    return { args: ["exec", prompt, ...BASE_FLAGS, "-m", model, ...effortFlags(effort)] };
   },
 
-  buildResume({ sessionRef, message, model }): BuildResult {
-    return { args: ["exec", "resume", sessionRef, message, ...BASE_FLAGS, "-m", model] };
+  buildResume({ sessionRef, message, model, effort }): BuildResult {
+    return { args: ["exec", "resume", sessionRef, message, ...BASE_FLAGS, "-m", model, ...effortFlags(effort)] };
   },
 
   newParser: () => new CodexParser(),

@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { join, relative } from "node:path";
 import { AgentManager, HubError } from "./manager.js";
-import { describeTypes, loadTypes, TYPES_PATH } from "./agent-types.js";
+import { describeTypes, loadTypes, PREFERRED_DEFAULT_EFFORT, TYPES_PATH } from "./agent-types.js";
 import type { AgentMeta } from "./types.js";
 import { TERMINAL_STATES } from "./types.js";
 
@@ -13,7 +13,7 @@ const WAIT_DEFAULT_S = 25 * 60;
 const WAIT_MAX_S = 60 * 60;
 const PROGRESS_TICK_MS = 30_000;
 
-const MASTER_INSTRUCTIONS = `Agent Hub: hand self-contained tasks to CHILD coding agents on other models and keep working. spawn_agent({type, prompt}) starts one — types: fable / opus (Claude Code, Fable / Opus 5.5), astra / sol (Codex, GPT-6 / GPT-5.6), kimi / glm / muse (OpenCode). wait_for_agents blocks until a child finishes and returns its result; on Claude Code that call moves to the background after 2 minutes and the result arrives as a task notification. Children start with no context, run auto-approved in this workspace, and their edits land in your working tree. Write the prompt like a ticket (goal, files, constraints, done-when). Never ask a child to spawn agents.`;
+const MASTER_INSTRUCTIONS = `Agent Hub: hand self-contained tasks to CHILD coding agents on other models and keep working. spawn_agent({type, prompt}) starts one — types: fable / opus (Claude Code, Fable / Opus 5.5), astra / sol (Codex, GPT-6 / GPT-5.6), kimi / glm / muse (OpenCode); an optional effort sets thinking effort (default xhigh where the type has it). wait_for_agents blocks until a child finishes and returns its result; on Claude Code that call moves to the background after 2 minutes and the result arrives as a task notification. Children start with no context, run auto-approved in this workspace, and their edits land in your working tree. Write the prompt like a ticket (goal, files, constraints, done-when). Never ask a child to spawn agents.`;
 
 const CHILD_INSTRUCTIONS = `Agent Hub (child mode): this session is itself a hub-spawned CHILD agent. The spawn/orchestration tools are intentionally disabled here (nesting is capped at one level). Do the task you were given and report back to your master in your final message.`;
 
@@ -87,6 +87,7 @@ function summarize(m: AgentMeta, manager: AgentManager, full: boolean) {
     state: m.state,
     type: m.type,
     model: `${m.harness}/${m.model}`,
+    ...(m.effort ? { effort: m.effort } : {}),
     turns: m.turns,
     ...progress(m),
     ...(m.worktree ? { worktree: { path: m.worktree.path, branch: m.worktree.branch } } : { cwd: m.cwd }),
@@ -179,6 +180,10 @@ The child reads/writes files and runs commands fully auto-approved; its edits la
       inputSchema: {
         type: z.enum(typeNames).describe(`Which model/harness runs the child (see list above). Override ids in ${TYPES_PATH} if they change.`),
         prompt: z.string().describe("Full task brief for the child — it has no other context."),
+        effort: z
+          .string()
+          .optional()
+          .describe(`Thinking effort, one of the chosen type's efforts listed above (an effort the type lacks is rejected). Defaults to ${PREFERRED_DEFAULT_EFFORT} where the type offers it, else the harness default. Follow-up turns keep it.`),
         attach: attachSchema,
         isolation: z
           .enum(["shared", "worktree"])

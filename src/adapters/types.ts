@@ -25,8 +25,9 @@ export interface Adapter {
   harness: Harness;
   /** Executable name, resolved via PATH. */
   bin: string;
-  buildSpawn(o: { prompt: string; model: string }): BuildResult;
-  buildResume(o: { sessionRef: string; message: string; model: string }): BuildResult;
+  /** `effort` was validated against the agent type; undefined means leave the harness default. */
+  buildSpawn(o: { prompt: string; model: string; effort?: string }): BuildResult;
+  buildResume(o: { sessionRef: string; message: string; model: string; effort?: string }): BuildResult;
   newParser(): RunParser;
 }
 

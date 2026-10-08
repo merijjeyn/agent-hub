@@ -42,6 +42,8 @@ export interface AgentMeta {
   type: string;
   harness: Harness;
   model: string;
+  /** Thinking effort every turn runs at; undefined = the harness default. */
+  effort?: string;
   /** Directory the child executes in (worktree path when isolated). */
   cwd: string;
   /** Workspace root that owns .context/agents for this child. */
@@ -80,6 +82,8 @@ export interface AttachRequest {
 export interface SpawnRequest {
   type: string;
   prompt: string;
+  /** Thinking effort; must be one of the type's efforts. Defaults to the type's defaultEffort. */
+  effort?: string;
   cwd?: string;
   isolation?: "shared" | "worktree";
   timeout_minutes?: number;

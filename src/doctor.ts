@@ -67,7 +67,7 @@ export async function doctor(only?: string[]): Promise<void> {
   console.log(`agent-hub doctor — scratch dir: ${root}`);
   console.log(`checking: ${targets.join(", ")} (spawn + follow-up turn each)\n`);
 
-  const results = await Promise.all(targets.map((t) => checkType(manager, t, `${types[t].harness}/${types[t].model}`)));
+  const results = await Promise.all(targets.map((t) => checkType(manager, t, `${types[t].harness}/${types[t].model}${types[t].defaultEffort ? ` @${types[t].defaultEffort}` : ""}`)));
 
   let allOk = true;
   for (const r of results) {
@@ -75,7 +75,7 @@ export async function doctor(only?: string[]): Promise<void> {
     const timing = r.ok
       ? ` spawn ${((r.spawnMs ?? 0) / 1000).toFixed(1)}s, resume ${((r.resumeMs ?? 0) / 1000).toFixed(1)}s`
       : "";
-    console.log(`  ${status}  ${r.type.padEnd(7)} ${r.model.padEnd(30)}${timing}`);
+    console.log(`  ${status}  ${r.type.padEnd(7)} ${r.model.padEnd(36)}${timing}`);
     if (!r.ok) {
       allOk = false;
       console.log(`        ${r.error}`);

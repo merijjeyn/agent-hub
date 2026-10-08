@@ -17,8 +17,10 @@ const NUDGE = `${NUDGE_START}
 The \`agent-hub\` MCP server lets you hand a self-contained task to a CHILD coding
 agent on another model and keep working. spawn_agent({type, prompt}) — types:
 fable / opus (Claude Code, Fable / Opus 5.5), astra / sol (Codex GPT-6 /
-GPT-5.6), kimi / glm / muse (OpenCode). Then wait_for_agents to collect results (on Claude Code the call is
-auto-backgrounded and the result arrives as a task notification).
+GPT-5.6), kimi / glm / muse (OpenCode); optional effort sets thinking effort
+(default xhigh where the type has it). Then wait_for_agents to collect results
+(on Claude Code the call is auto-backgrounded and the result arrives as a task
+notification).
 
 Good uses: a parallel implementation slice, a review or second opinion from a
 different model family, a long mechanical job. Don't delegate what you can

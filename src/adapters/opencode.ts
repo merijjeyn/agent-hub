@@ -73,16 +73,21 @@ class OpencodeParser implements RunParser {
   }
 }
 
+// OpenCode exposes reasoning effort as a model "variant" (`opencode models --verbose`).
+function effortFlags(effort?: string): string[] {
+  return effort ? ["--variant", effort] : [];
+}
+
 export const opencodeAdapter: Adapter = {
   harness: "opencode",
   bin: "opencode",
 
-  buildSpawn({ prompt, model }): BuildResult {
-    return { args: ["run", prompt, ...BASE_FLAGS, "-m", model] };
+  buildSpawn({ prompt, model, effort }): BuildResult {
+    return { args: ["run", prompt, ...BASE_FLAGS, "-m", model, ...effortFlags(effort)] };
   },
 
-  buildResume({ sessionRef, message, model }): BuildResult {
-    return { args: ["run", message, "--session", sessionRef, ...BASE_FLAGS, "-m", model] };
+  buildResume({ sessionRef, message, model, effort }): BuildResult {
+    return { args: ["run", message, "--session", sessionRef, ...BASE_FLAGS, "-m", model, ...effortFlags(effort)] };
   },
 
   newParser: () => new OpencodeParser(),

@@ -81,6 +81,18 @@ export class AgentManager {
         `Known types: ${Object.keys(types).join(", ")}.`
       );
     }
+    let effort = def.defaultEffort;
+    if (req.effort !== undefined) {
+      if (!def.efforts.includes(req.effort)) {
+        throw new HubError(
+          `Effort "${req.effort}" is not available for type "${req.type}" (${def.harness}/${def.model}).`,
+          def.efforts.length
+            ? `Valid efforts for ${req.type}: ${def.efforts.join(", ")}.`
+            : `${req.type} has no configurable effort; omit effort (or declare efforts for it in ~/.agent-hub/types.toml).`
+        );
+      }
+      effort = req.effort;
+    }
     const adapter = adapters[def.harness];
     const id = `${req.type}-${randomBytes(3).toString("hex")}`;
     const dir = join(this.agentsRoot, id);
@@ -92,6 +104,7 @@ export class AgentManager {
       type: req.type,
       harness: def.harness,
       model: def.model,
+      ...(effort ? { effort } : {}),
       cwd: sourceCwd,
       workspace: this.workspace,
       isolation: req.isolation ?? "shared",
@@ -124,7 +137,7 @@ export class AgentManager {
     // not from a fresh worktree, so a reviewer child can see the master's
     // uncommitted diff even when isolated.
     const prompt = `${CHILD_PREFACE}\n\n${req.prompt}${buildAttachment(sourceCwd, req.attach)}`;
-    const build = adapter.buildSpawn({ prompt, model: def.model });
+    const build = adapter.buildSpawn({ prompt, model: def.model, effort });
 
     const tracked: Tracked = { meta, lastMetaSave: 0 };
     this.agents.set(id, tracked);
@@ -153,6 +166,7 @@ export class AgentManager {
       sessionRef: meta.sessionRef,
       message: `${message}${buildAttachment(meta.cwd, attach)}`,
       model: meta.model,
+      effort: meta.effort,
     });
     meta.turns += 1;
     meta.state = "queued";
