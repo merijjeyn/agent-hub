@@ -1,6 +1,6 @@
-export type Harness = "claude" | "codex" | "opencode";
+export type Harness = "claude" | "codex" | "opencode" | "agy";
 
-export const HARNESSES: Harness[] = ["claude", "codex", "opencode"];
+export const HARNESSES: Harness[] = ["claude", "codex", "opencode", "agy"];
 
 export type AgentState = "queued" | "running" | "done" | "failed" | "timed_out" | "killed";
 

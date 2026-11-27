@@ -32,7 +32,7 @@ const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
  *
  *   [astra]
  *   harness = "codex"
- *   model = "gpt-6.1-astra"
+ *   model = "gpt-6.2-astra"
  *   efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
  *   default_effort = "high"
  */
@@ -51,14 +51,14 @@ export const DEFAULT_TYPES: Record<string, Omit<AgentTypeDef, "defaultEffort">> 
   },
   astra: {
     harness: "codex",
-    model: "gpt-6-astra",
-    description: "Codex on GPT-6 Astra (OpenAI flagship). Heavy implementation and long autonomous coding runs.",
+    model: "gpt-6.2-astra",
+    description: "Codex on GPT-6.2 Astra (OpenAI flagship). Heavy implementation and long autonomous coding runs.",
     efforts: CODEX_EFFORTS,
   },
   sol: {
     harness: "codex",
-    model: "gpt-6.1-sol",
-    description: "Codex on GPT-6.1 Sol. Solid implementation at lower cost than astra.",
+    model: "gpt-6.2-sol",
+    description: "Codex on GPT-6.2 Sol. Solid implementation at lower cost than astra.",
     efforts: CODEX_EFFORTS,
   },
   kimi: {
@@ -78,6 +78,25 @@ export const DEFAULT_TYPES: Record<string, Omit<AgentTypeDef, "defaultEffort">> 
     model: "opencode/muse-spark-1.3",
     description: "OpenCode on Muse Spark 1.3. Another model family for cross-checks and alternative takes.",
     efforts: ["minimal", "low", "medium", "high", "xhigh"],
+  },
+  // Antigravity CLI (`agy models`): the model ids are base names; effort goes via --effort.
+  neon: {
+    harness: "agy",
+    model: "gemini-4-neon",
+    description: "Antigravity CLI on Gemini 4 Neon (Google flagship). Strong reasoning and implementation from the Gemini family.",
+    efforts: ["low", "medium", "high", "xhigh"],
+  },
+  carbon: {
+    harness: "agy",
+    model: "gemini-4-carbon",
+    description: "Antigravity CLI on Gemini 4 Carbon. Mid-tier Gemini; balanced speed and quality.",
+    efforts: ["low", "medium", "high"],
+  },
+  hydrogen: {
+    harness: "agy",
+    model: "gemini-4-hydrogen",
+    description: "Antigravity CLI on Gemini 4 Hydrogen. Lightweight Gemini; fast, cheap mechanical work and quick checks.",
+    efforts: ["low", "medium", "high", "xhigh"],
   },
 };
 

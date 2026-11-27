@@ -16,9 +16,10 @@ const NUDGE = `${NUDGE_START}
 
 The \`agent-hub\` MCP server lets you hand a self-contained task to a CHILD coding
 agent on another model and keep working. spawn_agent({type, prompt}) — types:
-fable / opus (Claude Code, Fable / Opus 5.5), astra / sol (Codex GPT-6 /
-GPT-6.1), kimi / glm / muse (OpenCode); optional effort sets thinking effort
-(default xhigh where the type has it). Then wait_for_agents to collect results
+fable / opus (Claude Code, Fable / Opus 5.5), astra / sol (Codex, GPT-6.2),
+kimi / glm / muse (OpenCode), neon / carbon / hydrogen (Antigravity, Gemini 4);
+optional effort sets thinking effort (default xhigh where the type has it).
+Then wait_for_agents to collect results
 (on Claude Code the call is auto-backgrounded and the result arrives as a task
 notification).
 
@@ -174,7 +175,7 @@ export function install(): void {
 
   for (const f of NUDGE_FILES()) console.log(`  nudge    ${upsertNudge(f)}`);
 
-  console.log(`\n  types    built in (fable, opus, astra, sol, kimi, glm, muse); override ids in ${TYPES_PATH}`);
+  console.log(`\n  types    built in (fable, opus, astra, sol, kimi, glm, muse, neon, carbon, hydrogen); override ids in ${TYPES_PATH}`);
   console.log(`\nDone. New harness sessions pick this up automatically (restart any open ones).
 Verify with: node ${entry} doctor`);
 }

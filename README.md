@@ -26,11 +26,14 @@ Instead of harness/model knobs, the master picks a **type**:
 |--------|--------------------------------|--------------------------------------------|
 | fable  | Claude Code, `fable` alias     | design, tricky debugging, review           |
 | opus   | Claude Code, `claude-opus-5-5` | implementation and review, cheaper than fable |
-| astra  | Codex, `gpt-6-astra`           | heavy implementation, long autonomous runs |
-| sol    | Codex, `gpt-6.1-sol`           | implementation at lower cost               |
+| astra  | Codex, `gpt-6.2-astra`         | heavy implementation, long autonomous runs |
+| sol    | Codex, `gpt-6.2-sol`           | implementation at lower cost               |
 | kimi   | OpenCode, `moonshotai/kimi-k3` | independent review / second opinion        |
 | glm    | OpenCode, `opencode/glm-5.3`   | fast, cheap mechanical work                |
 | muse   | OpenCode, `opencode/muse-spark-1.3` | another model family for cross-checks |
+| neon   | Antigravity (`agy`), `gemini-4-neon` | Gemini flagship: reasoning and implementation |
+| carbon | Antigravity (`agy`), `gemini-4-carbon` | balanced Gemini |
+| hydrogen | Antigravity (`agy`), `gemini-4-hydrogen` | fast, cheap Gemini for mechanical work |
 
 Each type also has a set of thinking-effort levels, passed as `spawn_agent({type, prompt, effort})` and kept for follow-up turns. An effort the type doesn't offer is rejected with the valid list. With no effort given, a spawn runs at `xhigh` where the type offers it, otherwise at the harness default:
 
@@ -39,15 +42,17 @@ Each type also has a set of thinking-effort levels, passed as `spawn_agent({type
 | fable, opus   | low, medium, high, xhigh, max             | xhigh   |
 | astra, sol    | low, medium, high, xhigh, max, ultra      | xhigh   |
 | kimi, glm     | low, high, max                            | harness default |
+| neon, hydrogen | low, medium, high, xhigh                 | xhigh |
+| carbon        | low, medium, high                         | harness default |
 | muse          | minimal, low, medium, high, xhigh         | xhigh   |
 
-They map to `claude --effort`, codex `-c model_reasoning_effort=…` and `opencode run --variant`.
+They map to `claude --effort`, codex `-c model_reasoning_effort=…`, `opencode run --variant` and `agy --effort`.
 
 Model ids are built in and verified against the CLIs on this machine. Override or add types in `~/.agent-hub/types.toml` when ids churn:
 
 ```toml
 [astra]
-model = "gpt-6.1-astra"
+model = "gpt-6.2-astra"
 efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]   # optional; inherited from the built-in type when omitted
 default_effort = "high"                                         # optional; must be one of efforts
 ```
