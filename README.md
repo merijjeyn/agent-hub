@@ -26,7 +26,7 @@ Instead of harness/model knobs, the master picks a **type**:
 |--------|--------------------------------|--------------------------------------------|
 | fable  | Claude Code, `fable` alias     | design, tricky debugging, review           |
 | opus   | Claude Code, `claude-opus-5-5` | implementation and review, cheaper than fable |
-| astra  | Codex, `gpt-6.2-astra`         | heavy implementation, long autonomous runs |
+| astra  | Codex, `gpt-6.3-astra`         | heavy implementation, long autonomous runs |
 | sol    | Codex, `gpt-6.2-sol`           | implementation at lower cost               |
 | kimi   | OpenCode, `moonshotai/kimi-k3` | independent review / second opinion        |
 | glm    | OpenCode, `opencode/glm-5.3`   | fast, cheap mechanical work                |
@@ -52,7 +52,7 @@ Model ids are built in and verified against the CLIs on this machine. Override o
 
 ```toml
 [astra]
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]   # optional; inherited from the built-in type when omitted
 default_effort = "high"                                         # optional; must be one of efforts
 ```

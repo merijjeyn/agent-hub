@@ -32,7 +32,7 @@ const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
  *
  *   [astra]
  *   harness = "codex"
- *   model = "gpt-6.2-astra"
+ *   model = "gpt-6.3-astra"
  *   efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
  *   default_effort = "high"
  */
@@ -51,8 +51,8 @@ export const DEFAULT_TYPES: Record<string, Omit<AgentTypeDef, "defaultEffort">> 
   },
   astra: {
     harness: "codex",
-    model: "gpt-6.2-astra",
-    description: "Codex on GPT-6.2 Astra (OpenAI flagship). Heavy implementation and long autonomous coding runs.",
+    model: "gpt-6.3-astra",
+    description: "Codex on GPT-6.3 Astra (OpenAI flagship). Heavy implementation and long autonomous coding runs.",
     efforts: CODEX_EFFORTS,
   },
   sol: {
